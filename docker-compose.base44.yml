@@ -1,0 +1,39 @@
+# Base44 dev environment for Hermes Agent.
+#
+# Single container running both the Python dashboard backend (loopback:9119,
+# auth disabled) and the Vite dev server (0.0.0.0:5173 → host port 3000) so
+# edits to web/src live-reload. The repo is bind-mounted at /app; dependencies
+# are installed idempotently at startup and persist on the host.
+#
+# Usage: docker compose -f docker-compose.base44.yml up -d
+services:
+  web:
+    build:
+      context: .
+      dockerfile: Dockerfile.base44
+    image: hermes-agent-base44
+    container_name: hermes-base44
+    restart: unless-stopped
+    ports:
+      - "3000:5173"
+    volumes:
+      - .:/app
+    environment:
+      # Lets the Vite config enable host/allowedHosts for the preview origin.
+      - BASE44_PUBLIC_HOST_SUFFIX=${BASE44_PUBLIC_HOST_SUFFIX:-}
+      # Where the Vite dev server finds the backend (same container → loopback).
+      - HERMES_DASHBOARD_URL=http://127.0.0.1:9119
+      # Fixed dev session token (loopback only; injected into the built index.html
+      # and scraped by the Vite dev plugin so /api calls authenticate).
+      - HERMES_DASHBOARD_SESSION_TOKEN=base44-dev-token
+      # Pin uv to the image's system Python 3.13 (matches uv.lock) instead of
+      # the .python-version 3.11, so the venv symlinks a persistent interpreter.
+      - UV_PYTHON=3.13
+      - PYTHONUNBUFFERED=1
+    command: ["bash", "/app/docker/base44-start.sh"]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "http://127.0.0.1:5173/", "-o", "/dev/null"]
+      interval: 15s
+      timeout: 5s
+      start_period: 180s
+      retries: 10

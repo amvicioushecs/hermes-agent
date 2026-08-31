@@ -1,0 +1,30 @@
+# Base44 dev image for Hermes Agent.
+# Runtime base only (no app source baked) — the repo is bind-mounted at /app
+# and dependencies are installed at startup so edits live-reload.
+#
+# We need both Python 3.13 (backend) and Node 26 (Vite dashboard) in one image
+# so the backend can bind 127.0.0.1 (loopback → auth disabled) while Vite,
+# in the same container, reaches it and serves the preview on 0.0.0.0.
+
+FROM node:26-bookworm-slim AS node-runtime
+
+FROM python:3.13-slim
+
+# System tools: curl (readiness probes), git (backend repo detection),
+# xz-utils (kept for parity), procps (process introspection the backend uses).
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        curl ca-certificates git xz-utils procps libatomic1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Node 26 + npm copied from the official node image (no network download).
+COPY --from=node-runtime /usr/local/bin/node /usr/local/bin/node
+COPY --from=node-runtime /usr/local/lib/node_modules /usr/local/lib/node_modules
+RUN ln -s /usr/local/lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
+    && ln -s /usr/local/lib/node_modules/npm/bin/npx-cli.js /usr/local/bin/npx
+
+# uv for Python dependency management (matches the project's uv.lock).
+RUN pip install --no-cache-dir uv
+
+WORKDIR /app
+
+ENV PYTHONUNBUFFERED=1

@@ -133,15 +133,28 @@ export default defineConfig({
     },
   },
   server: {
+    // Base44 preview: bind all interfaces and accept the external preview
+    // hostname. Only active under the Base44 dev environment so normal
+    // `npm run dev` is unaffected.
+    ...(process.env.BASE44_PUBLIC_HOST_SUFFIX
+      ? { host: true, allowedHosts: true }
+      : {}),
     proxy: {
       "/api": {
         target: BACKEND,
         ws: true,
+        // Base44 preview: the browser's Host is the external preview hostname,
+        // which the loopback-bound backend rejects. Rewrite it to the target
+        // host so the backend's Host-header check passes. No-op in normal dev.
+        changeOrigin: !!process.env.BASE44_PUBLIC_HOST_SUFFIX,
       },
       // Same host as `hermes dashboard` must serve these; Vite has no
       // dashboard-plugins/* files, so without this, plugin scripts 404
       // or receive index.html in dev.
-      "/dashboard-plugins": BACKEND,
+      "/dashboard-plugins": {
+        target: BACKEND,
+        changeOrigin: !!process.env.BASE44_PUBLIC_HOST_SUFFIX,
+      },
     },
   },
 });

@@ -1565,3 +1565,47 @@ test('windowsHide defaults to true on Windows, is left alone elsewhere', () => {
 If the logic lives inline in a god-file (`main.ts`, `cli.py`,
 `gateway/run.py`) and extracting it feels disruptive: that's the actual
 signal to do the extraction, not to regex around it.
+
+---
+
+## Base44 dev environment
+
+The Base44 preview runs the dashboard from live source via
+`docker-compose.base44.yml` (single container, `Dockerfile.base44` image,
+entrypoint `docker/base44-start.sh`).
+
+- **One container, two processes.** The Python dashboard backend
+  (`hermes dashboard`) binds `127.0.0.1:9119`; the Vite dev server binds
+  `0.0.0.0:5173` (host port 3000). They must share a container: the backend
+  disables its auth gate **only on loopback binds** (`should_require_auth` in
+  `hermes_cli/web_server.py`), and the Vite dev server proxies `/api` to that
+  loopback backend. A non-loopback backend bind would engage the OAuth/password
+  gate and break the dev preview.
+- **Session token.** The backend injects `HERMES_DASHBOARD_SESSION_TOKEN`
+  into the built `hermes_cli/web_dist/index.html`; the `hermesDevToken()` Vite
+  plugin scrapes it on each page load so `/api` calls authenticate. The web
+  bundle is built once at first startup (`npm run build -w web`) for this
+  reason, even though Vite serves the live SPA afterwards.
+- **Vite config is env-gated.** `web/vite.config.ts` enables
+  `host`/`allowedHosts`/proxy `changeOrigin` only when
+  `BASE44_PUBLIC_HOST_SUFFIX` is set, so normal `npm run dev` is unaffected.
+  `changeOrigin` is required because the preview's external Host header is
+  otherwise forwarded to the loopback backend, which rejects non-loopback
+  hosts (`_is_accepted_host`).
+- **Python.** `uv sync --frozen --extra web --no-install-project` installs
+  deps into `.venv`. `UV_PYTHON=3.13` is pinned in compose so uv uses the
+  image's system interpreter (matches `uv.lock`) instead of downloading the
+  `.python-version` 3.11 into the ephemeral container layer (which would
+  dangle after a recreate).
+- **Node.** `npm install --workspace web --include-workspace-root
+  --legacy-peer-deps --no-package-lock` installs only the web workspace
+  (avoids the `ui-tui` peer conflict and Electron/node-pty native builds).
+  `--no-package-lock` keeps the committed lockfile untouched.
+- **Idempotent startup.** `.venv/.base44-installed` and
+  `node_modules/.base44-installed` marker files skip re-install on restart;
+  deps persist in the bind-mounted repo, so subsequent starts are fast.
+- **No external secrets required to boot.** The dashboard is a config/status
+  surface; it starts without an LLM provider key (the gateway shows "off").
+  Configure a provider/key from the UI's Models page to run the agent.
+- **Verify:** `curl -sf -H "Host: 3000-$BASE44_PUBLIC_HOST_SUFFIX"
+  http://localhost:3000/api/health` → `{"ok":true,...}`.
